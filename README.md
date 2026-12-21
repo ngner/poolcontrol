@@ -1,9 +1,20 @@
 # poolcontrol
-Simple Python program to control solar pool pump via TP Link Smart WiFi plug using a raspberry pi and cheap DS18B20 temp sensors
+
+Python program on a Raspberry Pi that controls a solar pool pump from two DS18B20 temperature sensors. The pump and the spare circuits are switched by a Waveshare 8-channel relay HAT.
+
+The previous controller, a TP-Link HS100/HS110 smart plug, is parked on [`TP-Link-HS100`](https://github.com/ngner/poolcontrol/tree/TP-Link-HS100). That branch is a snapshot of the plug version, including the later database-path fixes. Do not install it on the pool Pi.
+
+## Branches
+
+- `main` is the relay HAT controller. This is the branch to run on the pool Pi.
+- `develop` starts from `main`. Do day-to-day work here, then merge `develop` into `main` when the Pi should run it.
+- `TP-Link-HS100` is the parked smart plug controller. Nothing new lands there.
+
+On a Pi that already has this repo, update it with `git fetch` and `git checkout main`.
 
 ## Background
 
-You will need a raspberry pi, a TPLink HS100/110, and two DS18B20 temperature sensors - and a pump of course.
+You will need a Raspberry Pi, a Waveshare 8-channel relay HAT, two DS18B20 temperature sensors, and a pump. The HAT is active-low. Relay 6 is the heater circulation pump. The channel names and BCM pins are the `RELAYS` map in `TempControl.py`.
 
 ## OS setup
 
@@ -22,19 +33,18 @@ If you see files as 28-XXXX then all good if you see 00-XXX then bad (these are 
 
 ## Setup
 
-1. Install required Python packages. (Varies with current Python setup)
+1. Install required Python packages.
 
    ```bash
-   sudo apt install python-pyyaml ## Invariably works with system packages.
-   sudo python3 -m pip install pyHS100 ## Not available in apt packages so uses pip see below
+   sudo apt install python3-pyyaml python3-rpi-lgpio
    ```
-   
-   **Note:** On modern Debian/Ubuntu systems, `python3 -m pip` is preferred over `pip` as it uses Python's built-in pip module and doesn't require pip to be installed separately.  In the case of Bookwork legacy sudo apt install pip was required and then `sudo python3 -m pip install pyHS100 --break-system-packages`.
+
+   `python3-rpi-lgpio` provides the `RPi.GPIO` module used by `TempControl.py` on current Raspberry Pi OS.
 
 2. Clone this repo to `/usr/local/poolcontrol/` on your Pi:
    ```bash
    sudo mkdir -p /usr/local/poolcontrol
-   sudo git clone https://github.com/ngner/poolcontrol.git /usr/local/poolcontrol
+   sudo git clone -b main https://github.com/ngner/poolcontrol.git /usr/local/poolcontrol
    # Or if you already have it elsewhere:
    # sudo cp -r /path/to/poolcontrol/* /usr/local/poolcontrol/
    ```
@@ -44,7 +54,11 @@ If you see files as 28-XXXX then all good if you see 00-XXX then bad (these are 
    sudo useradd -r -s /bin/false poolcontrol
    sudo chown -R poolcontrol:poolcontrol /usr/local/poolcontrol
    ```
-   **Note:** If you prefer to run as a different user (e.g., `pi` or `nick`), edit `poolcontrol.service` and change the `User=` line accordingly.
+   The service user needs GPIO access:
+   ```bash
+   sudo usermod -aG gpio poolcontrol
+   ```
+   **Note:** If you prefer to run as a different user (e.g., `pi` or `nick`), edit `poolcontrol.service` and change the `User=` line accordingly, and add that user to the `gpio` group instead.
 
 4. Copy `poolControl.yaml` to `/etc/poolControl.yaml`:
    ```bash
@@ -52,11 +66,12 @@ If you see files as 28-XXXX then all good if you see 00-XXX then bad (these are 
    ```
 
 5. Edit `/etc/poolControl.yaml` and configure:
-   - `equipment.poolPlugAddress`: IP address of your TP-Link smart plug
    - `equipment.sensors`: Addresses of your DS18B20 sensors
    - `logging.database`: Path to SQLite database file (e.g., `/var/lib/poolcontrol/poolcontrol.db` or `/home/poolcontrol/poolcontrol.db`)
    - `control.targetPoolTemp`: Target pool temperature in Celsius
    - `control.requiredGain`: Minimum temperature difference (roof - pool) to run pump
+
+   Relay wiring is not in the yaml file. Change `RELAYS` and `PUMP_RELAY` in `TempControl.py` if the HAT is wired differently.
 
 6. Create database directory and set permissions (if using a custom database path):
    ```bash
@@ -97,5 +112,9 @@ The database file path is configured in `/etc/poolControl.yaml` under `logging.d
 See the `debugtools/` directory for utilities to monitor and debug the database:
 - `tail_db.py`: Python script to view recent entries (supports follow mode)
 - `tail-db.sh`: Shell script to follow database entries with formatted output
+
+Bench scripts, not part of the service:
+- `test_relays.py`: pulse the eight relay channels
+- `test_temps.py`: read the DS18B20 sensors on the 1-Wire bus
 
 See `debugtools/README.md` for detailed usage instructions.

@@ -2,9 +2,7 @@
 # This file configures the pool control system
 
 equipment:
-    # IP address of the TP-Link smart plug controlling the pool pump
-    poolPlugAddress: 192.168.178.210
-    
+    # Relay channel map and the pump channel live in TempControl.py.
     # Temperature sensors configuration
     # Each sensor requires a unique address from the 1-Wire bus
     sensors:

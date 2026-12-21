@@ -1,2 +1,3 @@
 .cursor
-.code-workspace
+*.code-workspace
+__pycache__/
