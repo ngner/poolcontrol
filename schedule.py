@@ -130,7 +130,7 @@ def relay_targets(catalog, outputs):
     speed = outputs["circulation"]["effective"]
     if speed in speeds:
         targets[speeds[speed]] = True
-    elif catalog.get("stopHeld", True):
+    elif catalog.get("stopHeld", False):
         targets[stop] = True
     return targets
 

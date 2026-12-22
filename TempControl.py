@@ -174,7 +174,7 @@ chlorinator_cfg = equipment.get("chlorinator") or {}
 catalog = {
     "speeds": circulation_cfg.get("speeds") or {"low": 1, "medium": 2, "high": 3},
     "stopRelay": circulation_cfg.get("stopRelay") or 4,
-    "stopHeld": circulation_cfg.get("stopHeld", True),
+    "stopHeld": circulation_cfg.get("stopHeld", False),
     "chlorinatorRelay": chlorinator_cfg.get("relay") or 8,
 }
 catalog_problem = catalog_errors(catalog)

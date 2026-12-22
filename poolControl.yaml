@@ -3,14 +3,14 @@
 
 equipment:
     # Relay channel numbers. BCM pins stay in TempControl.py.
-    # STOP is held on while circulation is stopped.
+    # STOP is pulsed only as needed; leave false so it is not held after the pump stops.
     circulation:
         speeds:
             low: 1
             medium: 2
             high: 3
         stopRelay: 4
-        stopHeld: true
+        stopHeld: false
     chlorinator:
         relay: 8
         minimumOnSeconds: 120
