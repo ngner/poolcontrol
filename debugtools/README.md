@@ -30,17 +30,19 @@ Python script for viewing recent database entries, similar to `tail` for files.
 
 **Output Format:**
 ```
-Epoch,roofTemp,poolTemp,pumpNeed,pumpState
-1699123456,32.50,28.30,1,on
-1699123516,32.45,28.35,1,on
+Time,roofTemp,poolTemp,pumpNeed,pumpState,circulation,chlorinator,circulationSource,chlorinatorSource
+2026-12-22 14:00:11,63.12,28.50,1,on,medium,0,schedule,schedule
 ```
 
 Where:
-- `Epoch`: Unix timestamp
-- `roofTemp`: Roof sensor temperature (°C)
-- `poolTemp`: Pool sensor temperature (°C)
-- `pumpNeed`: Boolean (0 or 1) - whether pump should run
-- `pumpState`: State string ('fail', 'off', or 'on')
+- `Time`: Local timestamp from Epoch
+- `roofTemp` / `poolTemp`: Sensor temperatures (°C)
+- `pumpNeed`: Boolean (0 or 1) - whether the heater pump should run
+- `pumpState`: State string (`fail`, `off`, or `on`)
+- `circulation` / `chlorinator`: Effective load plan
+- `circulationSource` / `chlorinatorSource`: `schedule`, `manual`, `interlock`, or `none`
+
+Both tools open the database read-only with a busy timeout so they can run beside TempControl without the old `WHERE Epoch >` / locked-DB failures.
 
 ### tail-db.sh
 
@@ -67,6 +69,7 @@ The database contains a `readings` table with the following columns:
 - `poolTemp` (REAL): Pool sensor temperature in Celsius
 - `pumpNeed` (INTEGER): Boolean flag - 0 = false, 1 = true
 - `pumpState` (INTEGER): Pump state - -1 = fail, 0 = off, 1 = on
+- `circulation`, `chlorinator`, `circulationSource`, `chlorinatorSource`, `scheduleVersion`: plan applied for that sample
 
 ## Requirements
 

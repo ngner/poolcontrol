@@ -51,7 +51,7 @@ schedule:
             - days: [mon, tue, wed, thu, fri, sat, sun]
               start: "11:00"
               end: "14:00"
-              speed: medium
+              speed: high
     chlorinator:
         percentOf: circulation
         percent: 30
