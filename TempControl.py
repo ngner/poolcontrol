@@ -1,17 +1,35 @@
 #!/usr/bin/env python
 
-import yaml
-
 import time
 import sqlite3
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import yaml
 import RPi.GPIO as GPIO
+
+from control_store import (
+    ensure_observation_tables,
+    ensure_reading_columns,
+    load_control_row,
+    seed_control_state,
+)
+from sample_flush import in_sample_flush, load_sample_flush
+from schedule import (
+    catalog_errors,
+    default_manual,
+    manual_errors,
+    plan,
+    relay_targets,
+    validation_errors,
+)
 
 
 # Waveshare 8-Channel Relay HAT Pin Mapping (BCM numbering)
 RELAYS = {
     1: {"pin": 5,  "name": "Relay 1 - White - InverFLOW Speed 1"},
     2: {"pin": 6,  "name": "Relay 2 - Greyy - InverFLOW Speed 2"},
-    3: {"pin": 13, "name": "Relay 3 - Black - InverFLOW Speed "},
+    3: {"pin": 13, "name": "Relay 3 - Black - InverFLOW Speed 3"},
     4: {"pin": 16, "name": "Relay 4 - Red - InverFLOW STOP"},
     5: {"pin": 19, "name": "Relay 5 - Spare"},
     6: {"pin": 20, "name": "Relay 6 - DigiLog 240V relay Pump"},
@@ -23,10 +41,15 @@ RELAYS = {
 RELAY_ON = GPIO.LOW
 RELAY_OFF = GPIO.HIGH
 
-# Heater circulation pump is the DigiLog 240V relay
+# Heater circulation pump is the DigiLog 240V relay unless yaml names another channel.
 PUMP_RELAY = 6
 
+SAMPLE_SECONDS = 60
+APPLY_SECONDS = 2
+
 relaysReady = False
+last_good_documents = None
+last_rejected_documents = None
 
 
 def setup_relays():
@@ -88,48 +111,44 @@ def open_db():
     return conn
 
 
-def ensure_override_table(conn):
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS relay_overrides (
-            id INTEGER PRIMARY KEY,
-            requestId TEXT,
-            relay INTEGER NOT NULL,
-            mode TEXT NOT NULL,
-            receivedEpoch INTEGER NOT NULL,
-            expiresEpoch INTEGER NOT NULL
-        )
-        """
-    )
-    conn.commit()
+def stopped_outputs():
+    off = {"effective": "off", "source": "none", "reason": "no-schedule"}
+    return {
+        "scheduleVersion": None,
+        "circulation": dict(off),
+        "chlorinator": dict(off),
+        "scheduleWould": {"circulation": "off", "chlorinator": "off"},
+    }
 
 
-def active_overrides(now):
-    """Latest unexpired on/off/auto command for each known relay."""
+def current_documents():
+    """Return the last valid schedule and latches. A bad row does not replace them."""
+    global last_good_documents, last_rejected_documents
     conn = open_db()
     try:
-        ensure_override_table(conn)
-        rows = conn.execute(
-            "SELECT relay, mode FROM relay_overrides WHERE expiresEpoch > ? ORDER BY id ASC",
-            (int(now),),
-        ).fetchall()
+        row = load_control_row(conn)
     finally:
         conn.close()
-    latest = {}
-    for relay, mode in rows:
-        if relay in RELAYS and mode in ("on", "off", "auto"):
-            latest[relay] = mode
-    return latest
+    if row is None:
+        return last_good_documents
+    schedule_doc, manual_doc, _updated = row
+    if validation_errors(schedule_doc, speeds) or manual_errors(manual_doc, speeds):
+        rejected = (schedule_doc, manual_doc)
+        if rejected != last_rejected_documents:
+            print("Ignored invalid control_state; keeping the previous plan", flush=True)
+            last_rejected_documents = rejected
+        return last_good_documents
+    last_rejected_documents = None
+    last_good_documents = (schedule_doc, manual_doc)
+    return last_good_documents
 
 
-def apply_spare_overrides(overrides):
-    """Cloud commands for relays other than the heater pump. Expired commands release the relay."""
+def apply_load_relays(outputs):
+    """Energize InverFLOW and the chlorinator. The heater pump is not in this map."""
     if not ensure_relays():
         return
-    for channel in RELAYS:
-        if channel == PUMP_RELAY:
-            continue
-        want_on = overrides.get(channel) == "on"
+    targets = relay_targets(catalog, outputs)
+    for channel, want_on in sorted(targets.items()):
         try:
             if relay_is_on(channel) != want_on:
                 print("relay {0} {1}".format(channel, "on" if want_on else "off"), flush=True)
@@ -141,62 +160,102 @@ def apply_spare_overrides(overrides):
 ## Get configuration from file if possible
 try:
     with open("/etc/poolControl.yaml", "r") as yamlfile:
-        config = yaml.safe_load(yamlfile)
-except:
+        config = yaml.safe_load(yamlfile) or {}
+except Exception:
     # If this fails use an emptyish config dict.
-    config = { 'logging': {}, 'equipment': {}, 'control': {} }
+    config = {'logging': {}, 'equipment': {}, 'control': {}}
     print("No config file found at /etc/poolControl.yaml using default settings")
 
-database = config['logging'].get('database') or "/var/lib/poolcontrol/poolcontrol.db"
+database = config.get('logging', {}).get('database') or "/var/lib/poolcontrol/poolcontrol.db"
+
+equipment = config.get("equipment") or {}
+circulation_cfg = equipment.get("circulation") or {}
+chlorinator_cfg = equipment.get("chlorinator") or {}
+catalog = {
+    "speeds": circulation_cfg.get("speeds") or {"low": 1, "medium": 2, "high": 3},
+    "stopRelay": circulation_cfg.get("stopRelay") or 4,
+    "stopHeld": circulation_cfg.get("stopHeld", True),
+    "chlorinatorRelay": chlorinator_cfg.get("relay") or 8,
+}
+catalog_problem = catalog_errors(catalog)
+speeds = list(catalog["speeds"]) if not catalog_problem else []
+minimum_chlorinator_seconds = chlorinator_cfg.get("minimumOnSeconds") or 120
+
+heater_cfg = equipment.get("heaterPump") or {}
+if isinstance(heater_cfg, dict) and heater_cfg.get("relay") in RELAYS:
+    PUMP_RELAY = heater_cfg["relay"]
 
 #set out sensor addresses
-sensors = config["equipment"].get("sensors") or {}
+sensors = equipment.get("sensors") or {}
 
 if len(sensors) == 0:
-    sensors = { 
-           "roof": {"address" : "28-021313aad3aa"},
-           "pool": {"address" : "28-021317db8eaa"}
+    sensors = {
+           "roof": {"address": "28-021313aad3aa"},
+           "pool": {"address": "28-021317db8eaa"}
           }
-         
-
-targetPoolTemp = config["control"].get("targetPoolTemp") or 27           
-requiredGain = config["control"].get("requiredGain") or 10  #Centrigade difference to constitute effiecent heating
 
 
-print('Running with database:{0} and pumpRelay:{1} and targetPoolTemp:{2} and requiredGain:{3} and Sensors {4}'.format(database, RELAYS[PUMP_RELAY]["name"], targetPoolTemp, requiredGain, sensors)) 
+control_cfg = config.get("control") or {}
+targetPoolTemp = control_cfg.get("targetPoolTemp") or 27
+requiredGain = control_cfg.get("requiredGain") or 10  #Centrigade difference to constitute effiecent heating
+sample_flush_duration, sample_flush_times = load_sample_flush(control_cfg)
+DEFAULT_TIMEZONE = "Australia/Melbourne"
+
+
+print('Running with database:{0} and pumpRelay:{1} and targetPoolTemp:{2} and requiredGain:{3} and Sensors {4}'.format(database, RELAYS[PUMP_RELAY]["name"], targetPoolTemp, requiredGain, sensors))
+print(
+    "Sample flush: {0} min at {1}".format(
+        sample_flush_duration,
+        ", ".join("{0:02d}:{1:02d}".format(h, m) for h, m in sample_flush_times),
+    ),
+    flush=True,
+)
+if catalog_problem:
+    print("Equipment catalog is invalid: {0}".format("; ".join(catalog_problem)), flush=True)
 
 
 pumpRun = 0
+sample_flush_active = False
 
 
 def initDatabase():
-    """Initialize SQLite database with readings table if it doesn't exist"""
+    """Initialize SQLite database with readings and the schedule row if it doesn't exist"""
     conn = open_db()
-    ensure_override_table(conn)
     cursor = conn.cursor()
-    
-    # Check if table already exists
+
     cursor.execute("""
-        SELECT name FROM sqlite_master 
+        SELECT name FROM sqlite_master
         WHERE type='table' AND name='readings'
     """)
-    
+
     if cursor.fetchone() is None:
-        # Table doesn't exist, create it
-        create_table_sql = """
+        cursor.execute("""
         CREATE TABLE readings (
             Epoch INTEGER PRIMARY KEY,
             roofTemp REAL NOT NULL,
             poolTemp REAL NOT NULL,
             pumpNeed INTEGER NOT NULL CHECK(pumpNeed IN (0, 1)),
-            pumpState INTEGER NOT NULL CHECK(pumpState IN (-1, 0, 1))
+            pumpState INTEGER NOT NULL CHECK(pumpState IN (-1, 0, 1)),
+            circulation TEXT,
+            chlorinator INTEGER,
+            circulationSource TEXT,
+            chlorinatorSource TEXT,
+            scheduleVersion INTEGER
         )
-        """
-        cursor.execute(create_table_sql)
+        """)
         cursor.execute("CREATE INDEX idx_epoch ON readings(Epoch)")
         conn.commit()
         print("Database initialized at: {0}".format(database), flush=True)
-    
+
+    ensure_reading_columns(conn)
+    ensure_observation_tables(conn)
+    if not catalog_problem:
+        seed = config.get("schedule")
+        errors = validation_errors(seed, speeds)
+        if errors:
+            print("Seed schedule was not stored: {0}".format("; ".join(errors)), flush=True)
+        else:
+            seed_control_state(conn, seed, default_manual(), int(time.time()))
     conn.close()
 
 
@@ -220,17 +279,17 @@ def checkTemp():
     return
 
 
-def writeTemp():
-    """Write temperature readings to SQLite database"""
+def writeTemp(outputs):
+    """Write temperature readings and the plan that was applied to SQLite."""
     epoch = int(time.time())
-    
+
     # Get temperatures from sensors (expecting 'roof' and 'pool' sensors)
     roofTemp = sensors.get("roof", {}).get("temp", 0.0)
     poolTemp = sensors.get("pool", {}).get("temp", 0.0)
-    
+
     # pumpNeed is boolean: 1 if pumpRun is 1, 0 otherwise
     pumpNeed = 1 if pumpRun == 1 else 0
-    
+
     # Get pumpState: 0=off, 1=on, -1=fail
     pumpState = -1  # Default to fail state
     try:
@@ -241,13 +300,23 @@ def writeTemp():
     except Exception:
         print("poolControl failed to read pump relay", flush=True)
         pumpState = -1
-    
-    # Insert into database
+
+    chlorinator = 1 if outputs["chlorinator"]["effective"] == "on" else 0
     conn = open_db()
     cursor = conn.cursor()
     cursor.execute(
-        "INSERT INTO readings (Epoch, roofTemp, poolTemp, pumpNeed, pumpState) VALUES (?, ?, ?, ?, ?)",
-        (epoch, roofTemp, poolTemp, pumpNeed, pumpState)
+        """
+        INSERT INTO readings (
+            Epoch, roofTemp, poolTemp, pumpNeed, pumpState,
+            circulation, chlorinator, circulationSource, chlorinatorSource, scheduleVersion
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            epoch, roofTemp, poolTemp, pumpNeed, pumpState,
+            outputs["circulation"]["effective"], chlorinator,
+            outputs["circulation"]["source"], outputs["chlorinator"]["source"],
+            outputs["scheduleVersion"],
+        ),
     )
     conn.commit()
     conn.close()
@@ -272,18 +341,15 @@ def checkSolarGain(roofTemp=0, poolTemp=0):
     #print("check gain with:", roofTemp, poolTemp, pumpRun)
     return pumpRun
 
-def pumpControl(overrides=None):
+def pumpControl():
+    """Solar heater pump only. Circulation and the chlorinator use the schedule plan."""
     global pumpRun
     if not ensure_relays():
         return
 
-    forced = (overrides or {}).get(PUMP_RELAY)
-    if forced not in ("on", "off"):
-        forced = None
-
     try:
         is_on = pump_relay_is_on()
-        if forced == "on" or (forced is None and pumpRun == 1):
+        if pumpRun == 1:
             if not is_on:
                 print("starting pump", flush=True)
                 set_pump_relay(True)
@@ -294,32 +360,58 @@ def pumpControl(overrides=None):
         print("poolControl failed to set pump relay", flush=True)
         #TODO: Send ALert some how
     return
-        
+
 
 try:
     # Initialize database on startup
     initDatabase()
     ensure_relays()
-    
+
+    last_sample = 0
     while True:
-        overrides = active_overrides(time.time())
-        apply_spare_overrides(overrides)
-        checkTemp()
-        roofTemp = sensors.get("roof", {}).get("temp")
-        poolTemp = sensors.get("pool", {}).get("temp")
-        if roofTemp is None or poolTemp is None:
-            pumpRun = 0
-            print("poolControl skipped solar control, sensor reading missing", flush=True)
+        documents = current_documents()
+        tz_name = DEFAULT_TIMEZONE
+        if documents is None:
+            now_local = datetime.now(ZoneInfo(tz_name))
+            outputs = stopped_outputs()
         else:
-            checkSolarGain(roofTemp=roofTemp, poolTemp=poolTemp)
-        #print("current pumpRun", pumpRun)
-        pumpControl(overrides)
-        writeTemp()
-        time.sleep(60)
+            schedule_doc, manual_doc = documents
+            tz_name = schedule_doc.get("timezone") or DEFAULT_TIMEZONE
+            now_local = datetime.now(ZoneInfo(tz_name))
+            outputs = plan(
+                schedule_doc, manual_doc, now_local, speeds, minimum_chlorinator_seconds
+            )
+        if not catalog_problem:
+            apply_load_relays(outputs)
+        now = time.time()
+        if now - last_sample >= SAMPLE_SECONDS:
+            checkTemp()
+            roofTemp = sensors.get("roof", {}).get("temp")
+            poolTemp = sensors.get("pool", {}).get("temp")
+            if roofTemp is None or poolTemp is None:
+                pumpRun = 0
+                print("poolControl skipped solar control, sensor reading missing", flush=True)
+            else:
+                checkSolarGain(roofTemp=roofTemp, poolTemp=poolTemp)
+            flushing = in_sample_flush(
+                now_local, sample_flush_times, sample_flush_duration
+            )
+            if flushing != sample_flush_active:
+                if flushing:
+                    print("sample flush starting", flush=True)
+                else:
+                    print("sample flush ending", flush=True)
+                sample_flush_active = flushing
+            if flushing:
+                pumpRun = 1
+            pumpControl()
+            writeTemp(outputs)
+            last_sample = now
+        time.sleep(APPLY_SECONDS)
 
 except KeyboardInterrupt:
     pumpRun = 0
-    pumpControl({})
+    pumpControl()
     print("Program Exited Cleanly", flush=True)
 finally:
     shutdown_relays()

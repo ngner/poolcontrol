@@ -70,8 +70,9 @@ If you see files as 28-XXXX then all good if you see 00-XXX then bad (these are 
    - `logging.database`: Path to SQLite database file (e.g., `/var/lib/poolcontrol/poolcontrol.db` or `/home/poolcontrol/poolcontrol.db`)
    - `control.targetPoolTemp`: Target pool temperature in Celsius
    - `control.requiredGain`: Minimum temperature difference (roof - pool) to run pump
+   - `control.sampleFlush`: Brief heater-pump (relay 6) runs so pool water reaches the DS18B20 — `durationMinutes` and `times` (HH:MM in the schedule timezone). Defaults: 2 minutes at 10:00, 12:00, 14:00, 16:00.
 
-   Relay wiring is not in the yaml file. Change `RELAYS` and `PUMP_RELAY` in `TempControl.py` if the HAT is wired differently.
+   Relay channel numbers for the InverFLOW speeds, STOP, chlorinator, and heater pump are in the yaml file. BCM pins stay in `RELAYS` in `TempControl.py`. The `schedule` section is copied into the database only when that database has no schedule yet.
 
 6. Create database directory and set permissions (if using a custom database path):
    ```bash
@@ -102,8 +103,14 @@ The system stores timeseries data in a SQLite database. The database contains a 
 - `Epoch`: Unix timestamp (INTEGER PRIMARY KEY)
 - `roofTemp`: Roof sensor temperature in Celsius (REAL)
 - `poolTemp`: Pool sensor temperature in Celsius (REAL)
-- `pumpNeed`: Boolean flag indicating if pump should run (INTEGER: 0 or 1)
-- `pumpState`: Actual pump state (INTEGER: -1=fail, 0=off, 1=on)
+- `pumpNeed`: Boolean flag indicating if the solar heater pump should run (INTEGER: 0 or 1)
+- `pumpState`: Actual heater pump state (INTEGER: -1=fail, 0=off, 1=on)
+- `circulation`: Effective InverFLOW speed, or `off`
+- `chlorinator`: Chlorinator output (INTEGER: 0 or 1)
+- `circulationSource` and `chlorinatorSource`: `schedule`, `manual`, `interlock`, or `none`
+- `scheduleVersion`: Version of the schedule that produced the row
+
+`control_state` holds the one schedule document and the manual latches. `water_tests` and `cover_events` hold phone logs mirrored from MQTT. TempControl is the only process that switches relays. It re-reads the schedule about every 2 seconds and writes a reading about every 60 seconds. The solar heater pump stays on the roof-to-pool rule and is not part of the schedule.
 
 The database file path is configured in `/etc/poolControl.yaml` under `logging.database`.
 

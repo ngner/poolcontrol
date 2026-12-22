@@ -2,7 +2,20 @@
 # This file configures the pool control system
 
 equipment:
-    # Relay channel map and the pump channel live in TempControl.py.
+    # Relay channel numbers. BCM pins stay in TempControl.py.
+    # STOP is held on while circulation is stopped.
+    circulation:
+        speeds:
+            low: 1
+            medium: 2
+            high: 3
+        stopRelay: 4
+        stopHeld: true
+    chlorinator:
+        relay: 8
+        minimumOnSeconds: 120
+    heaterPump:
+        relay: 6
     # Temperature sensors configuration
     # Each sensor requires a unique address from the 1-Wire bus
     sensors:
@@ -23,4 +36,24 @@ control:
     # Minimum temperature difference (roof - pool) required to run the pump
     # This ensures efficient solar heating (degrees Celsius)
     requiredGain: 10
-     
+
+    # Brief heater-pump runs so pool water reaches the DS18B20 (schedule timezone).
+    sampleFlush:
+        durationMinutes: 2
+        times: ["10:00", "12:00", "14:00", "16:00"]
+
+# Used only when the database has no control_state row yet.
+schedule:
+    timezone: Australia/Melbourne
+    version: 1
+    circulation:
+        windows:
+            - days: [mon, tue, wed, thu, fri, sat, sun]
+              start: "11:00"
+              end: "14:00"
+              speed: medium
+    chlorinator:
+        percentOf: circulation
+        percent: 30
+        placement: start
+ 
