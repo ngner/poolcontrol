@@ -3,13 +3,14 @@
 
 equipment:
     # Relay channel numbers. BCM pins stay in TempControl.py.
-    # STOP is pulsed only as needed; leave false so it is not held after the pump stops.
+    # HAT relays ↔ InverFLOW DI: 1 Grey STOP, 2 White ~100%, 3 Red ~40%, 4 Black ~80%.
+    # stopHeld false: open speeds and leave STOP open (panel resumes). true: hold STOP while off.
     circulation:
         speeds:
-            low: 1
-            medium: 2
-            high: 3
-        stopRelay: 4
+            low: 3
+            medium: 4
+            high: 2
+        stopRelay: 1
         stopHeld: false
     chlorinator:
         relay: 8

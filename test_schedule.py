@@ -203,27 +203,28 @@ def test_merge_keeps_previous_section_when_patch_is_invalid():
 
 
 def test_relay_targets_one_speed_or_stop():
+    # Verified HAT map: low=3(~40%), medium=4(~80%), high=2(~100%), stop=1.
     catalog = {
-        "speeds": {"low": 1, "medium": 2, "high": 3},
-        "stopRelay": 4,
+        "speeds": {"low": 3, "medium": 4, "high": 2},
+        "stopRelay": 1,
         "chlorinatorRelay": 8,
         "stopHeld": True,
     }
     running = plan(schedule(), manual(), at(21, 11, 10), SPEEDS)
     stopped = plan(schedule(), manual(), at(21, 10, 0), SPEEDS)
-    assert relay_targets(catalog, running) == {1: False, 2: True, 3: False, 4: False, 8: True}
-    assert relay_targets(catalog, stopped) == {1: False, 2: False, 3: False, 4: True, 8: False}
+    assert relay_targets(catalog, running) == {2: False, 3: False, 4: True, 1: False, 8: True}
+    assert relay_targets(catalog, stopped) == {2: False, 3: False, 4: False, 1: True, 8: False}
 
 
 def test_relay_targets_leave_stop_off_when_not_held():
     catalog = {
-        "speeds": {"low": 1, "medium": 2, "high": 3},
-        "stopRelay": 4,
+        "speeds": {"low": 3, "medium": 4, "high": 2},
+        "stopRelay": 1,
         "chlorinatorRelay": 8,
         "stopHeld": False,
     }
     stopped = plan(schedule(), manual(), at(21, 10, 0), SPEEDS)
-    assert relay_targets(catalog, stopped) == {1: False, 2: False, 3: False, 4: False, 8: False}
+    assert relay_targets(catalog, stopped) == {2: False, 3: False, 4: False, 1: False, 8: False}
 
 
 def test_december_21_2026_is_monday():

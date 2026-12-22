@@ -26,11 +26,12 @@ from schedule import (
 
 
 # Waveshare 8-Channel Relay HAT Pin Mapping (BCM numbering)
+# InverFLOW Pro DI colours: Grey=STOP, White~100%, Red~40%, Black~80% (Yellow=COM).
 RELAYS = {
-    1: {"pin": 5,  "name": "Relay 1 - White - InverFLOW Speed 1"},
-    2: {"pin": 6,  "name": "Relay 2 - Greyy - InverFLOW Speed 2"},
-    3: {"pin": 13, "name": "Relay 3 - Black - InverFLOW Speed 3"},
-    4: {"pin": 16, "name": "Relay 4 - Red - InverFLOW STOP"},
+    1: {"pin": 5,  "name": "Relay 1 - Grey - InverFLOW STOP"},
+    2: {"pin": 6,  "name": "Relay 2 - White - InverFLOW ~100%"},
+    3: {"pin": 13, "name": "Relay 3 - Red - InverFLOW ~40%"},
+    4: {"pin": 16, "name": "Relay 4 - Black - InverFLOW ~80%"},
     5: {"pin": 19, "name": "Relay 5 - Spare"},
     6: {"pin": 20, "name": "Relay 6 - DigiLog 240V relay Pump"},
     7: {"pin": 21, "name": "Relay 7 - Spare"},
@@ -172,8 +173,8 @@ equipment = config.get("equipment") or {}
 circulation_cfg = equipment.get("circulation") or {}
 chlorinator_cfg = equipment.get("chlorinator") or {}
 catalog = {
-    "speeds": circulation_cfg.get("speeds") or {"low": 1, "medium": 2, "high": 3},
-    "stopRelay": circulation_cfg.get("stopRelay") or 4,
+    "speeds": circulation_cfg.get("speeds") or {"low": 3, "medium": 4, "high": 2},
+    "stopRelay": circulation_cfg.get("stopRelay") or 1,
     "stopHeld": circulation_cfg.get("stopHeld", False),
     "chlorinatorRelay": chlorinator_cfg.get("relay") or 8,
 }

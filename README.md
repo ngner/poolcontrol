@@ -14,7 +14,7 @@ On a Pi that already has this repo, update it with `git fetch` and `git checkout
 
 ## Background
 
-You will need a Raspberry Pi, a Waveshare 8-channel relay HAT, two DS18B20 temperature sensors, and a pump. The HAT is active-low. Relay 6 is the heater circulation pump. The channel names and BCM pins are the `RELAYS` map in `TempControl.py`.
+You will need a Raspberry Pi, a Waveshare 8-channel relay HAT, two DS18B20 temperature sensors, and a pump. The HAT is active-low. InverFLOW digital inputs are relays 1–4 (Grey STOP, White ~100%, Red ~40%, Black ~80%). Relay 6 is the DigiLog heater pump. Channel names and BCM pins are the `RELAYS` map in `TempControl.py`; speed→channel numbers are in `poolControl.yaml`.
 
 ## OS setup
 
@@ -72,7 +72,7 @@ If you see files as 28-XXXX then all good if you see 00-XXX then bad (these are 
    - `control.requiredGain`: Minimum temperature difference (roof - pool) to run pump
    - `control.sampleFlush`: Brief heater-pump (relay 6) runs so pool water reaches the DS18B20 — `durationMinutes` and `times` (HH:MM in the schedule timezone). Defaults: 2 minutes at 10:00, 12:00, 14:00, 16:00.
 
-   Relay channel numbers for the InverFLOW speeds, STOP, chlorinator, and heater pump are in the yaml file. BCM pins stay in `RELAYS` in `TempControl.py`. The `schedule` section is copied into the database only when that database has no schedule yet.
+   Relay channel numbers for InverFLOW (`equipment.circulation.speeds` / `stopRelay`), chlorinator, and heater pump are in the yaml file. Defaults: low=3 (~40%), medium=4 (~80%), high=2 (~100%), STOP=1. BCM pins stay in `RELAYS` in `TempControl.py`. The `schedule` section is copied into the database only when that database has no schedule yet.
 
 6. Create database directory and set permissions (if using a custom database path):
    ```bash
